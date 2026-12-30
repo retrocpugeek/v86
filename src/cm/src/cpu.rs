@@ -571,6 +571,10 @@ impl Cpu {
     /// anything changed (before each instruction).
     #[inline]
     pub fn service(&mut self) {
+        if self.bus.stall_ns > 0 {
+            self.warp_ns += std::mem::take(&mut self.bus.stall_ns);
+            self.bus.warp_ns = self.warp_ns;
+        }
         let now = self.now_ns();
         if now >= self.next_event || self.bus.scs.dirty {
             self.bus.update(now);

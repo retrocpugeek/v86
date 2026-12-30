@@ -28,8 +28,28 @@ pub trait Device {
     fn irq(&self) -> bool { false }
     /// Ranges of the XIP memory (Bus::xip) to erase (to 0xFF), at once.
     fn xip_erases(&mut self) -> Vec<(usize, usize)> { Vec::new() }
+    /// Bus-master access (DMA) and flash programming, given the memories after
+    /// each write to the device and each update() (when Bus::masters is set).
+    fn master(&mut self, _mem: &mut Memory, _now: u64) {}
     /// For downcasting (the host reaches into devices: display, buttons, ...).
     fn as_any(&mut self) -> &mut dyn std::any::Any;
+}
+
+/// The memories a bus-mastering device reaches.
+pub struct Memory<'a> {
+    pub sram: &'a mut [u8],
+    pub flash: &'a mut [u8],
+    pub flash_base: u32,
+    /// Nanoseconds for which the CPU must wait
+    pub stall: u64,
+}
+
+impl Memory<'_> {
+    /// The SRAM at `a` (EasyDMA and the like reach nothing else).
+    pub fn ram(&mut self, a: u32, len: usize) -> Option<&mut [u8]> {
+        let off = a.wrapping_sub(SRAM_BASE) as usize;
+        self.sram.get_mut(off..off.checked_add(len)?)
+    }
 }
 
 pub struct Mapping {
@@ -58,6 +78,13 @@ pub struct Bus {
     pub icount_base: u64,
     pub ns_per_insn_x1000: u64,
     pub log_unmapped: bool,
+    /// Devices are bus masters: call their master(), and look at their next
+    /// events again after every write to one
+    pub masters: bool,
+    /// While set, the CPU's writes to flash program it (clearing bits)
+    pub flash_program: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    /// Time the CPU has still to wait for flash (Memory::stall)
+    pub stall_ns: u64,
     /// Index into maps of the last device hit (most accesses repeat)
     last_map: usize,
 }
@@ -77,6 +104,9 @@ impl Bus {
             icount_base: 0,
             ns_per_insn_x1000: 1_000_000_000_000 / cpu_hz.max(1),
             log_unmapped: false,
+            masters: false,
+            flash_program: None,
+            stall_ns: 0,
             last_map: 0,
         }
     }
@@ -185,9 +215,15 @@ impl Bus {
             }
             return;
         }
-        if self.flash_off(a, size).is_some() {
-            // Flash is read-only (the firmware writes it through no
-            // controller on these machines)
+        if let Some(off) = self.flash_off(a, size) {
+            // Flash is read-only, unless the machine's controller has
+            // enabled programming
+            if self.flash_program.as_ref().is_some_and(|f| f.get()) {
+                let old = le(&self.flash[off..], size);
+                set_le(&mut self.flash[off..], size, old & v);
+                self.stall_ns += 41_000;
+                self.scs.dirty = true;
+            }
             return;
         }
         if let Some(i) = self.find(a) {
@@ -198,6 +234,10 @@ impl Bus {
                 if let Some(b) = self.xip.get_mut(o..o + n) {
                     b.fill(0xff);
                 }
+            }
+            if self.masters {
+                self.master(i, now);
+                self.scs.dirty = true;
             }
             self.sync_irq(i);
             return;
@@ -217,6 +257,12 @@ impl Bus {
         let i = self.maps.iter().position(hit)?;
         self.last_map = i;
         Some(i)
+    }
+
+    fn master(&mut self, i: usize, now: u64) {
+        let mut mem = Memory { sram: &mut self.sram, flash: &mut self.flash, flash_base: self.flash_base, stall: 0 };
+        self.maps[i].dev.master(&mut mem, now);
+        self.stall_ns += mem.stall;
     }
 
     /// Copy a device's interrupt line into the NVIC.
@@ -242,6 +288,9 @@ impl Bus {
         for i in 0..self.maps.len() {
             if self.maps[i].dev.next_event_ns() <= now {
                 self.maps[i].dev.update(now);
+                if self.masters {
+                    self.master(i, now);
+                }
                 self.sync_irq(i);
             }
         }
