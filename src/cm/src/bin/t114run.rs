@@ -1,7 +1,7 @@
 //! The vehicle tracker's board on this computer, driven line by line on
 //! standard input (tracker.rs says how) by the tracker's own tests:
 //!
-//!   t114run firmware.elf [--config page.bin@ADDR] [--from ADDR]
+//!   t114run firmware.elf [--config page.bin@ADDR] [--from ADDR] [--phone controller.elf]
 //!
 //! and, here only,
 //!
@@ -17,9 +17,11 @@ fn number(s: &str) -> u32 { s.strip_prefix("0x").map_or_else(|| s.parse(), |h| u
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let elf = args.next().expect("usage: t114run firmware.elf [--config page.bin@ADDR] [--from ADDR]");
-    let mut flash = Bus::new(nrf52840::FLASH_SIZE, 4, 1, 1, false);
-    v86_cm::elf::load(&mut flash, &std::fs::read(elf).expect("the firmware")).expect("the firmware");
+    let elf = args.next().expect("usage: t114run firmware.elf [--config page.bin@ADDR] [--from ADDR] [--phone controller.elf]");
+    let blank = || Bus::new(nrf52840::FLASH_SIZE, 4, 1, 1, false);
+    let load = |bus: &mut Bus, file: &str| v86_cm::elf::load(bus, &std::fs::read(file).expect("the firmware")).expect("the firmware");
+    let (mut flash, mut phone) = (blank(), None);
+    load(&mut flash, &elf);
     let mut vectors = 0x26000;
     while let Some(a) = args.next() {
         let v = args.next().expect("a value");
@@ -28,11 +30,15 @@ fn main() {
                 let (file, at) = v.rsplit_once('@').expect("page.bin@ADDR");
                 flash.load(number(at), &std::fs::read(file).expect("the configuration")).unwrap();
             }
+            "--phone" => load(phone.insert(blank()), &v),
             "--from" => vectors = number(&v),
             _ => panic!("unknown option {a}"),
         }
     }
     let mut t = Tracker::new(flash.flash, vectors);
+    if let Some(p) = phone {
+        t.add_phone(p.flash);
+    }
     t.profile = std::env::var_os("T114_PROFILE").map(|_| Default::default());
     for l in std::io::stdin().lock().lines() {
         let l = l.expect("input");

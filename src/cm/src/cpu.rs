@@ -525,6 +525,9 @@ impl Cpu {
             if self.icount >= due || self.bus.scs.dirty {
                 self.service();
                 due = self.icount_at(self.next_event);
+                if std::mem::take(&mut self.bus.pause) {
+                    return Stop::Budget;
+                }
             }
             if self.bus.scs.reset_requested {
                 self.bus.scs.reset_requested = false;

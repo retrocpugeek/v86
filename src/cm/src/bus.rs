@@ -42,6 +42,8 @@ pub struct Memory<'a> {
     pub flash_base: u32,
     /// Nanoseconds for which the CPU must wait
     pub stall: u64,
+    /// Let other machines run first (Cpu::run returns)
+    pub pause: bool,
 }
 
 impl Memory<'_> {
@@ -85,6 +87,8 @@ pub struct Bus {
     pub flash_program: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     /// Time the CPU has still to wait for flash (Memory::stall)
     pub stall_ns: u64,
+    /// Cpu::run is to return soon (Memory::pause)
+    pub pause: bool,
     /// Index into maps of the last device hit (most accesses repeat)
     last_map: usize,
 }
@@ -107,6 +111,7 @@ impl Bus {
             masters: false,
             flash_program: None,
             stall_ns: 0,
+            pause: false,
             last_map: 0,
         }
     }
@@ -260,9 +265,13 @@ impl Bus {
     }
 
     fn master(&mut self, i: usize, now: u64) {
-        let mut mem = Memory { sram: &mut self.sram, flash: &mut self.flash, flash_base: self.flash_base, stall: 0 };
+        let mut mem = Memory { sram: &mut self.sram, flash: &mut self.flash, flash_base: self.flash_base, stall: 0, pause: false };
         self.maps[i].dev.master(&mut mem, now);
         self.stall_ns += mem.stall;
+        if mem.pause {
+            self.pause = true;
+            self.scs.dirty = true;
+        }
     }
 
     /// Copy a device's interrupt line into the NVIC.

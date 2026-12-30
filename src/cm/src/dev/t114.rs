@@ -33,6 +33,7 @@ mod pin {
     pub const NTC: usize = 29;
     pub const IGNITION: usize = 30;
     pub const VEHICLE: usize = 31;
+    pub const BUTTON: usize = p1(10);
     pub const GNSS_RUN: usize = p1(2);
     pub const GNSS_TX: usize = p1(5); // the receiver's output
 }
@@ -59,6 +60,8 @@ pub struct Env {
     pub cell_mv: f64,
     pub usb: bool,
     pub celsius: f64,
+    /// The user button is held down
+    pub button: bool,
 }
 
 impl Default for Env {
@@ -77,6 +80,7 @@ impl Default for Env {
             vehicle_mv: 12600.0,
             ignition_mv: 0.0,
             cell_mv: 3900.0,
+            button: false,
             usb: false,
             celsius: 25.0,
         }
@@ -666,6 +670,7 @@ impl Pins for T114 {
         match p {
             pin::BUSY => now < self.radio.busy_until || self.levels[pin::RADIO_RESET] == Some(false),
             pin::DIO1 => self.radio.irq & self.radio.dio1_mask != 0,
+            pin::BUTTON => !self.env.button,
             pin::ACCEL_INT => self.accel.line(&self.env, now),
             _ => true,
         }

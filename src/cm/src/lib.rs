@@ -2,6 +2,7 @@
 //! microcontroller firmware; first for PebbleOS's emulator boards (the
 //! pebble-generic machine of Pebble's QEMU fork: dev/pebble.rs).
 
+pub mod aes;
 pub mod bus;
 pub mod cpu;
 pub mod dev;

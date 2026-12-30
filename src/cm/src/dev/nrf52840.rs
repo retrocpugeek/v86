@@ -1,6 +1,7 @@
 //! Nordic nRF52840 peripherals, as far as the vehicle tracker's firmware uses
 //! them: CLOCK/POWER, GPIO, GPIOTE, UARTE, SPIM, TWIM, SAADC, RTC, NVMC, WDT,
-//! RNG, TEMP, FICR and UICR. Offsets are the Product Specification's. What is
+//! RNG, TEMP, FICR and UICR; dev/nrf_radio.rs
+//! has those of Bluetooth. Offsets are the Product Specification's. What is
 //! on the pins comes from a `Pins` implementation (dev/t114.rs).
 
 use std::any::Any;
@@ -8,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::bus::{Bus, Device, Memory};
+use crate::dev::nrf_radio::{self, Aether};
 
 pub const CPU_HZ: u64 = 64_000_000;
 pub const FLASH_SIZE: usize = 1 << 20;
@@ -38,17 +40,17 @@ pub trait Pins {
 pub type Board = Rc<RefCell<dyn Pins>>;
 
 /// Registers that hold what's written, INTEN's set/clear pair and events.
-struct Regs {
+pub(crate) struct Regs {
     r: Vec<u32>,
 }
 
 impl Regs {
-    fn new() -> Regs { Regs { r: vec![0; 0x400] } }
-    fn get(&self, off: u32) -> u32 { self.r[off as usize / 4] }
-    fn set(&mut self, off: u32, v: u32) { self.r[off as usize / 4] = v; }
-    fn event(&mut self, off: u32) { self.set(off, 1); }
+    pub fn new() -> Regs { Regs { r: vec![0; 0x400] } }
+    pub fn get(&self, off: u32) -> u32 { self.r[off as usize / 4] }
+    pub fn set(&mut self, off: u32, v: u32) { self.r[off as usize / 4] = v; }
+    pub fn event(&mut self, off: u32) { self.set(off, 1); }
     /// The usual write: INTENSET/INTENCLR and plain registers. Tasks aren't kept.
-    fn write(&mut self, off: u32, v: u32) {
+    pub fn write(&mut self, off: u32, v: u32) {
         match off {
             0x000..=0x0ff => {}
             0x304 => self.r[0x300 / 4] |= v,
@@ -56,7 +58,7 @@ impl Regs {
             _ => self.set(off, v),
         }
     }
-    fn read(&self, off: u32) -> u32 {
+    pub fn read(&self, off: u32) -> u32 {
         match off {
             0x000..=0x0ff => 0,
             0x304 | 0x308 => self.get(0x300),
@@ -64,7 +66,7 @@ impl Regs {
         }
     }
     /// Any enabled event set (event n is at 0x100 + 4n and bit n of INTEN)
-    fn irq(&self) -> bool {
+    pub fn irq(&self) -> bool {
         let en = self.get(0x300);
         en != 0 && (0..32).any(|n| en >> n & 1 != 0 && self.get(0x100 + n * 4) != 0)
     }
@@ -86,7 +88,14 @@ struct ClockPower {
     board: Board,
     chip: Rc<RefCell<ChipState>>,
     usb: bool,
+    /// When the 32 MHz crystal is steady; NEVER while it's off
+    crystal: Rc<Cell<u64>>,
+    air: Aether,
+    who: usize,
 }
+
+/// The crystal's start-up time
+const CRYSTAL_NS: u64 = 360_000;
 
 impl Device for ClockPower {
     fn update(&mut self, _now: u64) {
@@ -101,13 +110,22 @@ impl Device for ClockPower {
             _ => self.r.read(off),
         }
     }
-    fn write(&mut self, off: u32, _size: u32, v: u32, _now: u64) {
+    fn write(&mut self, off: u32, _size: u32, v: u32, now: u64) {
         match off {
             0x000 if v == 1 => {
                 self.r.event(0x100);
                 self.r.set(0x40c, 1 << 16 | 1);
+                if self.crystal.get() == NEVER {
+                    self.crystal.set(now + CRYSTAL_NS);
+                }
             }
-            0x004 if v == 1 => self.r.set(0x40c, 0),
+            0x004 if v == 1 => {
+                self.r.set(0x40c, 0);
+                let since = self.crystal.replace(NEVER);
+                if since != NEVER {
+                    self.air.borrow_mut().used[self.who].crystal += (now + CRYSTAL_NS).saturating_sub(since);
+                }
+            }
             0x008 if v == 1 => {
                 self.r.event(0x104);
                 let src = self.r.get(0x518);
@@ -530,8 +548,10 @@ impl Device for Saadc {
 
 // ---- RTC ----
 
-struct Rtc {
+pub(crate) struct Rtc {
     r: Regs,
+    /// How fast its crystal runs, parts per million
+    ppm: i64,
     running: bool,
     /// Ticks (of 32768 Hz) at which COUNTER was 0
     zero: u64,
@@ -540,25 +560,59 @@ struct Rtc {
 }
 
 impl Rtc {
-    fn tick(now: u64) -> u64 { (now as u128 * 32768 / 1_000_000_000) as u64 }
-    fn ns(tick: u64) -> u64 { (tick as u128 * 1_000_000_000).div_ceil(32768) as u64 }
+    pub fn new(ppm: i64) -> Rtc { Rtc { r: Regs::new(), ppm, running: false, zero: 0, stopped_at: 0, seen: 0 } }
+    fn rate(&self) -> u128 { 32768 * (1_000_000 + self.ppm) as u128 }
+    fn tick(&self, now: u64) -> u64 { (now as u128 * self.rate() / 1_000_000_000_000_000) as u64 }
+    fn ns(&self, tick: u64) -> u64 { (tick as u128 * 1_000_000_000_000_000).div_ceil(self.rate()) as u64 }
     fn period(&self) -> u64 { (self.r.get(0x508) & 0xfff) as u64 + 1 }
-    fn count(&self, now: u64) -> u64 { if self.running { (Self::tick(now) - self.zero) / self.period() } else { self.stopped_at as u64 } }
+    fn count(&self, now: u64) -> u64 { if self.running { (self.tick(now) - self.zero) / self.period() } else { self.stopped_at as u64 } }
+    fn on(&self, event: u32) -> bool { (self.r.get(0x300) | self.r.get(0x340)) >> event & 1 != 0 }
     /// The next count after `seen` at which something happens
-    fn next(&self) -> Option<u64> {
+    fn next(&self) -> u64 {
+        if self.on(0) {
+            return self.seen + 1;
+        }
         let after = |target: u64| self.seen + 1 + (target.wrapping_sub(self.seen + 1) & 0xff_ffff);
-        (0..4).map(|i| after(self.r.get(0x540 + i * 4) as u64)).chain([after(0)]).min()
+        (0..4).map(|i| after(self.r.get(0x540 + i * 4) as u64)).fold(after(0), u64::min)
+    }
+    /// What happens up to `now`: the COMPARE events that EVTEN passes on
+    pub fn step(&mut self, now: u64) -> u32 {
+        let mut passed = 0;
+        while self.running {
+            let n = self.next();
+            if n > self.count(now) {
+                break;
+            }
+            self.seen = n;
+            if self.on(0) {
+                self.r.event(0x100);
+            }
+            if n & 0xff_ffff == 0 {
+                self.r.event(0x104);
+            }
+            for i in 0..4 {
+                if self.r.get(0x540 + i * 4) as u64 == n & 0xff_ffff {
+                    self.r.event(0x140 + i * 4);
+                    passed |= self.r.get(0x340) >> (16 + i) & 1 << i;
+                }
+            }
+        }
+        passed
     }
 }
 
 impl Device for Rtc {
     fn read(&mut self, off: u32, _size: u32, now: u64) -> u32 {
-        if off == 0x504 { self.count(now) as u32 & 0xff_ffff } else { self.r.read(off) }
+        match off {
+            0x344 | 0x348 => self.r.get(0x340),
+            0x504 => self.count(now) as u32 & 0xff_ffff,
+            _ => self.r.read(off),
+        }
     }
     fn write(&mut self, off: u32, _size: u32, v: u32, now: u64) {
         match off {
             0x000 if v == 1 && !self.running => {
-                self.zero = Self::tick(now) - self.stopped_at as u64 * self.period();
+                self.zero = self.tick(now) - self.stopped_at as u64 * self.period();
                 self.seen = self.stopped_at as u64;
                 self.running = true;
             }
@@ -567,9 +621,16 @@ impl Device for Rtc {
                 self.running = false;
             }
             0x008 if v == 1 => {
-                self.zero = Self::tick(now);
+                self.zero = self.tick(now);
                 (self.stopped_at, self.seen) = (0, 0);
             }
+            0x304 | 0x344 => {
+                if v & 1 != 0 && !self.on(0) {
+                    self.seen = self.count(now);
+                }
+                self.r.set(off - 4, self.r.get(off - 4) | v);
+            }
+            0x348 => self.r.set(0x340, self.r.get(0x340) & !v),
             0x540..=0x54c => {
                 self.r.set(off, v & 0xff_ffff);
                 self.seen = self.count(now);
@@ -577,23 +638,8 @@ impl Device for Rtc {
             _ => self.r.write(off, v),
         }
     }
-    fn update(&mut self, now: u64) {
-        while self.running {
-            let Some(n) = self.next().filter(|&n| n <= self.count(now)) else { break };
-            self.seen = n;
-            if n & 0xff_ffff == 0 {
-                self.r.event(0x104);
-            }
-            for i in 0..4 {
-                if self.r.get(0x540 + i * 4) as u64 == n & 0xff_ffff {
-                    self.r.event(0x140 + i * 4);
-                }
-            }
-        }
-    }
-    fn next_event_ns(&self) -> u64 {
-        if self.running { self.next().map_or(NEVER, |n| Self::ns(self.zero + n * self.period())) } else { NEVER }
-    }
+    fn update(&mut self, now: u64) { self.step(now); }
+    fn next_event_ns(&self) -> u64 { if self.running { self.ns(self.zero + self.next() * self.period()) } else { NEVER } }
     fn irq(&self) -> bool { self.r.irq() }
     fn as_any(&mut self) -> &mut dyn Any { self }
 }
@@ -604,6 +650,10 @@ struct Nvmc {
     config: u32,
     enable: Rc<Cell<bool>>,
     erase: Option<u32>,
+    /// A page being erased in slices, and the ms it has had
+    partial: Option<(u32, u32)>,
+    slice: u32,
+    sliced: bool,
     uicr: Rc<RefCell<Vec<u32>>>,
 }
 
@@ -622,11 +672,29 @@ impl Device for Nvmc {
                 self.enable.set(self.config == 1);
             }
             0x508 if self.config == 2 => self.erase = Some(v),
+            0x518 if self.config == 2 => {
+                let had = self.partial.filter(|p| p.0 == v).map_or(0, |p| p.1);
+                self.partial = Some((v, had + self.slice));
+                self.sliced = true;
+            }
+            0x51c => self.slice = v & 0x7f,
             0x514 if self.config == 2 => self.uicr.borrow_mut().fill(!0),
             _ => {}
         }
     }
     fn master(&mut self, mem: &mut Memory, _now: u64) {
+        if let Some((a, had)) = self.partial.filter(|_| std::mem::take(&mut self.sliced)) {
+            mem.stall += self.slice as u64 * 1_000_000;
+            if had >= 85 {
+                self.partial = None;
+                if let Some(page) = mem.flash.get_mut((a.wrapping_sub(mem.flash_base) & !0xfff) as usize..) {
+                    page[..0x1000].fill(0xff);
+                }
+            } else if let Some(page) = mem.flash.get_mut((a.wrapping_sub(mem.flash_base) & !0xfff) as usize..) {
+                // Neither the old data nor blank
+                page[..0x1000].iter_mut().enumerate().for_each(|(i, b)| *b |= (i as u8).wrapping_mul(had as u8 | 1));
+            }
+        }
         if let Some(a) = self.erase.take() {
             let at = (a.wrapping_sub(mem.flash_base) & !0xfff) as usize;
             if let Some(page) = mem.flash.get_mut(at..at + 0x1000) {
@@ -638,7 +706,9 @@ impl Device for Nvmc {
     fn as_any(&mut self) -> &mut dyn Any { self }
 }
 
-struct Ficr;
+struct Ficr {
+    who: usize,
+}
 impl Device for Ficr {
     fn read(&mut self, off: u32, _size: u32, _now: u64) -> u32 {
         match off {
@@ -646,7 +716,12 @@ impl Device for Ficr {
             0x14 => 256,
             0x60 => 0x5a5a_0114,
             0x64 => 0x1234_5678,
+            0xa0 => !0, // the device address is a random one
+            0xa4 => [0x3344_5566, 0xc0de_f00d][self.who],
+            0xa8 => [0x1122, 0xbeef][self.who],
             0x100 => 0x52840,
+            0x130 => 8, // the chip's revision, for its errata
+            0x134 => 3,
             _ => !0,
         }
     }
@@ -708,6 +783,7 @@ impl Device for Wdt {
 struct Rng {
     r: Regs,
     x: u32,
+    running: bool,
 }
 impl Device for Rng {
     fn read(&mut self, off: u32, _size: u32, _now: u64) -> u32 {
@@ -721,8 +797,15 @@ impl Device for Rng {
     }
     fn write(&mut self, off: u32, _size: u32, v: u32, _now: u64) {
         self.r.write(off, v);
-        if off == 0 || off == 0x100 {
+        match off {
+            0x000 => self.running = true,
+            0x004 => self.running = false,
+            0x100 => {}
+            _ => return,
+        }
+        if self.running {
             self.r.event(0x100); // the next value is always ready
+            self.running = self.r.get(0x200) & 1 == 0;
         }
     }
     fn irq(&self) -> bool { self.r.irq() }
@@ -751,32 +834,36 @@ impl Device for Temp {
 pub type Uicrs = Rc<RefCell<Vec<u32>>>;
 pub fn blank_uicr() -> Uicrs { Rc::new(RefCell::new(vec![!0; 0x400])) }
 
-/// The chip with nothing in its flash, wired to `board`.
-pub fn chip(board: Board, uicr: Uicrs, reset_reason: u32, seed: u32) -> (Bus, Rc<RefCell<ChipState>>) {
+/// The chip with nothing in its flash, wired to `board`. `who`: 0 or 1, its
+/// place on the air. The second's clock crystals are a little faster.
+pub fn chip(board: Board, uicr: Uicrs, air: Aether, who: usize, reset_reason: u32, seed: u32) -> (Bus, Rc<RefCell<ChipState>>) {
     let mut bus = Bus::new(FLASH_SIZE, RAM_SIZE, CPU_HZ, CPU_HZ, false);
     let state = Rc::new(RefCell::new(ChipState { watchdog_reset: false, reset_reason }));
     let pins = Rc::new(RefCell::new(PinState { cnf: vec![2; 48], levels: vec![false; 48], ..Default::default() }));
     let enable = Rc::new(Cell::new(false));
+    let crystal = Rc::new(Cell::new(NEVER));
     bus.masters = true;
     bus.flash_program = Some(enable.clone());
     let k = 0x1000;
     bus.map(0x5000_0000, k, None, Box::new(Gpio { pins: pins.clone(), board: board.clone() }));
-    bus.map(0x4000_0000, k, Some(0), Box::new(ClockPower { r: Regs::new(), board: board.clone(), chip: state.clone(), usb: false }));
+    bus.map(0x4000_0000, k, Some(0), Box::new(ClockPower { r: Regs::new(), board: board.clone(), chip: state.clone(), usb: false, crystal: crystal.clone(), air: air.clone(), who }));
+    let ppm = [0, 35][who];
+    nrf_radio::map(&mut bus, air, who, crystal, Rtc::new(ppm));
     bus.map(0x4000_2000, k, Some(2), Box::new(Uarte::new(board.clone())));
     for (base, irq) in [(0x4000_3000, 3), (0x4000_4000, 4), (0x4002_3000, 35), (0x4002_f000, 47)] {
         bus.map(base, k, Some(irq), Box::new(Serial::new(board.clone())));
     }
     bus.map(0x4000_6000, k, Some(6), Box::new(Gpiote { r: Regs::new(), pins, board: board.clone(), detect: false }));
     bus.map(0x4000_7000, k, Some(7), Box::new(Saadc { r: Regs::new(), board: board.clone(), sample: false }));
-    for (base, irq) in [(0x4000_b000, 11), (0x4001_1000, 17), (0x4002_4000, 36)] {
-        bus.map(base, k, Some(irq), Box::new(Rtc { r: Regs::new(), running: false, zero: 0, stopped_at: 0, seen: 0 }));
+    for (base, irq) in [(0x4001_1000, 17), (0x4002_4000, 36)] {
+        bus.map(base, k, Some(irq), Box::new(Rtc::new(ppm)));
     }
     bus.map(0x4000_c000, k, Some(12), Box::new(Temp { r: Regs::new(), board: board.clone() }));
-    bus.map(0x4000_d000, k, Some(13), Box::new(Rng { r: Regs::new(), x: seed | 1 }));
+    bus.map(0x4000_d000, k, Some(13), Box::new(Rng { r: Regs::new(), x: seed | 1, running: false }));
     bus.map(0x4001_0000, k, Some(16), Box::new(Wdt { r: Regs::new(), board_reset: state.clone(), running: false, due: NEVER, paused: None }));
-    bus.map(0x4001_e000, k, None, Box::new(Nvmc { config: 0, enable: enable.clone(), erase: None, uicr: uicr.clone() }));
+    bus.map(0x4001_e000, k, None, Box::new(Nvmc { config: 0, enable: enable.clone(), erase: None, partial: None, sliced: false, slice: 10, uicr: uicr.clone() }));
     bus.map(0x4002_8000, k, Some(40), Box::new(Uarte::new(board)));
-    bus.map(0x1000_0000, k, None, Box::new(Ficr));
+    bus.map(0x1000_0000, k, None, Box::new(Ficr { who }));
     bus.map(0x1000_1000, k, None, Box::new(Uicr { r: uicr, enable }));
     (bus, state)
 }
