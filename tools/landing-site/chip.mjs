@@ -1,4 +1,4 @@
-// Generates the chip illustrations (arm64.svg, riscv.svg, x86.svg):
+// Generates the chip illustrations (arm64.svg, arm32.svg, riscv.svg, x86.svg):
 //   node tools/landing-site/chip.mjs
 // A package with pins on all four sides, a die with circuit traces, and a
 // label. Run again after changing it; the SVGs are committed.
@@ -50,6 +50,10 @@ const dir = new URL("public/", import.meta.url);
 fs.writeFileSync(new URL("arm64.svg", dir), chip({
     name: "AArch64", sub: "ARMv8-A · 64-bit",
     die: "#0b7a8a", die2: "#0a4d6e", pin: "#b9c2cc", trace: "#38c6d6", text: "#ffffff",
+}));
+fs.writeFileSync(new URL("arm32.svg", dir), chip({
+    name: "Cortex-M", sub: "Thumb-2 · 32-bit",
+    die: "#2f7d4f", die2: "#1c4f3d", pin: "#b9c2cc", trace: "#6fd08c", text: "#ffffff",
 }));
 fs.writeFileSync(new URL("riscv.svg", dir), chip({
     name: "RISC-V", sub: "RV64GC · RV32GC",

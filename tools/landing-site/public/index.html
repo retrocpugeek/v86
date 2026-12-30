@@ -2,8 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>v86 ports: ARM64 and RISC-V</title>
-<meta name="description" content="A fork of v86 that adds AArch64 and RISC-V machines: boot Linux in your browser.">
+<title>v86 ports: ARM64, ARM32 and RISC-V</title>
+<meta name="description" content="A fork of v86 that adds ARM64, 32-bit ARM (Cortex-M) and RISC-V machines: boot Linux and run real devices' firmware in your browser.">
 <link rel="icon" href="riscv.svg" type="image/svg+xml">
 <style>
 :root {
@@ -15,6 +15,7 @@
     --muted: #97a1b0;
     --accent: #6cc8ff;
     --arm: #38c6d6;
+    --arm32: #6fd08c;
     --riscv: #f2c94c;
     --x86: #aab3c2;
 }
@@ -34,7 +35,7 @@ h1 { font-size: clamp(30px, 6vw, 48px); line-height: 1.1; margin: 0 0 16px; }
 section { padding: 40px 0; border-bottom: 1px solid var(--line); }
 h2 { font-size: 24px; margin: 0 0 16px; }
 
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 20px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px;
     display: flex; flex-direction: column; gap: 12px; }
 .card img { width: 140px; height: 140px; align-self: center; }
@@ -46,6 +47,8 @@ h2 { font-size: 24px; margin: 0 0 16px; }
     font-weight: 600; text-decoration: none; color: #0f1216; }
 .arm { border-top: 3px solid var(--arm); }
 .arm .go { background: var(--arm); }
+.arm32 { border-top: 3px solid var(--arm32); }
+.arm32 .go { background: var(--arm32); }
 .riscv { border-top: 3px solid var(--riscv); }
 .riscv .go { background: var(--riscv); }
 .x86 { border-top: 3px solid var(--x86); }
@@ -70,9 +73,10 @@ footer { padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
     <h1>Linux on ARM64 and RISC-V,<br>in your browser</h1>
     <p class="lead">
       <a href="https://github.com/copy/v86">v86</a> emulates an x86 PC in WebAssembly.
-      This fork adds two more machines to it: a 64-bit ARM (AArch64) computer and a RISC-V
-      computer (64- and 32-bit), each booting real Linux images built with Buildroot, with a
-      serial console, a virtual disk and networking, entirely client-side.
+      This fork adds a 64-bit ARM (AArch64) computer and a RISC-V computer (64- and 32-bit), each
+      booting real Linux images built with Buildroot, with a serial console, a virtual disk and
+      networking. It also emulates 32-bit ARM (Cortex-M) and RISC-V microcontrollers, running the
+      firmware of real devices. All of it runs entirely client-side.
     </p>
   </div>
 </header>
@@ -93,14 +97,22 @@ footer { padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
             <li>X11 desktop: openbox, xterm, on-screen keyboard</li>
             <li>JIT: hot code compiled to WebAssembly</li>
             <li><a href="#gdb-wui">gdb-wui</a>: debug programs in the guest from a web UI next to the console</li>
-            <li>Pebble watches running <a href="https://github.com/coredevices/PebbleOS">PebbleOS</a> on a new Cortex-M core (Cortex-M4 and Cortex-M33, Thumb-2): the Pebble 2 Duo with its buttons, and the round Pebble Round 2 with its touch screen</li>
-            <li>The card10 badge (CCC camp 2019) on the same core: two Cortex-M4F cores, FreeRTOS on one and MicroPython on the other, with its display, buttons and a MicroPython REPL, a live view of the API calls between the cores, and <a href="#card10-debug">a debugger per core</a></li>
-            <li>Contiki's desktop, CTK, as a native app on the card10's second core, bare metal: windows, menus and icons on its 160 x 80 display, driven by its buttons or by tapping the screen, through a touch panel the emulator adds</li>
-            <li>A LoRaWAN vehicle tracker on the same core: its real firmware on a Heltec T114 board (nRF52840, SX1262 radio, GPS, motion sensor), in a pretend car you drive around Melbourne, tow away or take out of radio range</li>
           </ul>
           <a class="go" href="https://v86-arm.turret13.workers.dev/">Boot ARM64 Linux</a>
           <a class="alt" href="https://v86-arm.turret13.workers.dev/?build=gdb-wui">Debug with gdb-wui on ARM64</a>
-          <a class="alt" href="https://v86-arm.turret13.workers.dev/?build=pebble-flint">Wear a Pebble: PebbleOS in your browser</a>
+        </article>
+
+        <article class="card arm32">
+          <img src="arm32.svg" alt="Illustration of a Cortex-M processor chip">
+          <h3>ARM32 (Cortex-M)</h3>
+          <p>32-bit ARM microcontroller cores: the Cortex-M4 and M4F (ARMv7E-M) and the Cortex-M33 (ARMv8-M), with the Thumb-2 instruction set. They run the firmware of real devices, on models of their boards; there is no 32-bit ARM Linux machine.</p>
+          <ul>
+            <li>Pebble watches running <a href="https://github.com/coredevices/PebbleOS">PebbleOS</a> on a Cortex-M4 or Cortex-M33: the Pebble 2 Duo with its buttons, and the round Pebble Round 2 with its touch screen</li>
+            <li>The card10 badge (CCC camp 2019) with two Cortex-M4F cores, FreeRTOS on one and MicroPython on the other, with its display, buttons and a MicroPython REPL, a live view of the API calls between the cores, and <a href="#card10-debug">a debugger per core</a></li>
+            <li>Contiki's desktop, CTK, as a native app on the card10's second core, bare metal: windows, menus and icons on its 160 x 80 display, driven by its buttons or by tapping the screen, through a touch panel the emulator adds</li>
+            <li>A LoRaWAN vehicle tracker on a Cortex-M4F: its real firmware on a Heltec T114 board (nRF52840, SX1262 radio, GPS, motion sensor), in a pretend car you drive around Melbourne, tow away or take out of radio range</li>
+          </ul>
+          <a class="go" href="https://v86-arm.turret13.workers.dev/?build=pebble-flint">Wear a Pebble: PebbleOS in your browser</a>
           <a class="alt" href="https://v86-arm.turret13.workers.dev/?build=pebble-round2">Try the round Pebble Round 2</a>
           <a class="alt" href="https://v86-arm.turret13.workers.dev/?build=card10">Boot a card10 badge: two cores, FreeRTOS and MicroPython</a>
           <a class="alt" href="https://v86-arm.turret13.workers.dev/?build=card10-ctk">Tap through Contiki's desktop on the card10</a>
@@ -184,7 +196,7 @@ footer { padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
         registers, memory and <code>monitor reset halt</code>, while the display keeps drawing.
       </p>
       <p id="card10-debug">
-        On the ARM64 site the card10 badge gets two: add <code>&amp;debug</code> and the page boots the
+        On the ARM site the card10 badge gets two: add <code>&amp;debug</code> and the page boots the
         aarch64 gdb-wui image with a gdb and a gdb-wui per core, side by side. Break in Epicardium
         (FreeRTOS) on one core and in the MicroPython interpreter or Contiki's desktop on the other, and
         watch one core wait in an API call while the other is held in its implementation.
@@ -240,7 +252,7 @@ footer { padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
       <h2>Built with Claude</h2>
       <div class="note">
         <p>
-          The ARM64 and RISC-V ports were done entirely using <strong>Claude Opus 5.5</strong>, Anthropic's
+          The ARM and RISC-V ports were done entirely using <strong>Claude Opus 5.5</strong>, Anthropic's
           model, working in <a href="https://claude.com/claude-code">Claude Code</a>: the CPU cores and their
           JIT compilers (in Rust, compiled to WebAssembly), the device models, the test harnesses that run
           the cores in lockstep with QEMU, the scripts that build the OpenWrt, U-Boot and X11 images, and these sites.
@@ -256,7 +268,7 @@ footer { padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
     <div class="wrap">
       <h2>Links</h2>
       <ul class="links">
-        <li><a href="https://github.com/retrocpugeek/v86">The fork on GitHub</a><span>Both ports and the three sites (ports branch)</span></li>
+        <li><a href="https://github.com/retrocpugeek/v86">The fork on GitHub</a><span>The ports and the three sites (ports branch)</span></li>
         <li><a href="https://github.com/copy/v86">copy/v86 on GitHub</a><span>The upstream project</span></li>
         <li><a href="https://github.com/retrocpugeek/gdb-wui">gdb-wui on GitHub</a><span>The web UI for GDB that the debugging images run</span></li>
         <li><a href="https://copy.sh/v86/">copy.sh/v86</a><span>The original x86 emulator site</span></li>
