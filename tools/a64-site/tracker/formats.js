@@ -14,7 +14,7 @@ export const CONFIG_ADDRESS = 0xac000;
 export const FIRMWARE_ADDRESS = 0x26000;
 
 // Which tracker this is: written next to the firmware
-export function encode_config({ device_id, block_key, ack_key, join_eui, dev_eui, app_key })
+export function encode_config({ device_id, block_key, ack_key, join_eui, dev_eui, app_key, passkey })
 {
     const out = new Uint8Array(128), v = view(out);
     out.set([0x56, 0x54, 0x43, 0x31]); // "VTC1"
@@ -26,9 +26,10 @@ export function encode_config({ device_id, block_key, ack_key, join_eui, dev_eui
     out.set(app_key, 88);
     out[104] = 0; // power from a socket that is on with the ignition
     out[105] = 2; // AU915 sub-band
-    out[106] = 1; // sync by cable
+    out[106] = 1; // sync by cable too
     v.setUint16(108, 7800, true); // voltage dividers
     v.setUint16(110, 7800, true);
+    v.setUint32(112, passkey, true); // without one, Bluetooth and the button do nothing
     v.setUint32(124, crc32(out.subarray(0, 124)), true);
     return out;
 }

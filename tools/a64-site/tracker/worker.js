@@ -43,6 +43,7 @@ async function main()
         bump: () => s.bump_car(),
         cover: on => s.cover(on),
         cut: () => s.cut_power(),
+        press: () => s.press(),
         // To the next message, a day at most (it reports at least that often)
         skip: () => { if(!s.trip) skip_until = s.now + 26 * 3600; },
         sync: () => s.sync().catch(e => emit("log", { time: s.now, kind: "bad", text: "Phone sync failed: " + e.message })),

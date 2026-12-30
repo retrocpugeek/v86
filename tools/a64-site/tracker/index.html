@@ -61,6 +61,21 @@ dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; m
 dt { color: var(--muted); }
 dd { margin: 0; font-variant-numeric: tabular-nums; }
 h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
+#lid { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+#lid-top { flex: none; display: flex; gap: 18px; align-items: center; padding: 12px 16px; background: #d9dcdf; border-radius: 10px; box-shadow: inset 0 -3px 0 #b3b8bd; }
+#lamp { position: relative; width: 26px; height: 26px; border: 6px solid #1b1d21; border-radius: 50%; background: #707880; --lit: transparent; }
+#lamp::after { content: ""; position: absolute; inset: -1px; border-radius: 50%; background: var(--lit); box-shadow: 0 0 14px 7px var(--lit); opacity: 0; animation: flash 5s infinite; }
+#lamp.green { --lit: #1fd06a; } #lamp.amber { --lit: #ffa51f; } #lamp.red { --lit: #ff3b3b; } #lamp.blue { --lit: #2f7bff; }
+#lamp.blue::after { animation: blink 0.5s infinite; }
+#lamp.steady::after { animation: none; opacity: 1; }
+#lamp.dark::after { animation: none; }
+@keyframes flash { 0%, 3% { opacity: 1; } 9%, 100% { opacity: 0; } }
+@keyframes blink { 0%, 20% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #lamp:not(.dark)::after { animation: none; opacity: 1; } }
+#press { width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: 50%; border: 9px solid #9aa1a8; background: #1b1d21; cursor: pointer; }
+#press:hover:enabled { background: #3a3e44; } #press:active:enabled { border-color: #7d848b; }
+#press:focus-visible { outline-color: #06c; }
+#lamp-says { margin: 0; font-size: 14px; min-height: 5.8em; display: flex; align-items: center; }
 #log { max-height: 420px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
 #log li { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 0 10px; padding: 7px 0; border-top: 1px solid var(--line); }
 #log li:first-child { border-top: 0; }
@@ -129,6 +144,13 @@ footer { margin-top: 14px; max-width: 90ch; color: var(--muted); font-size: 13px
 
   <section id="tracker" aria-labelledby="h-tracker">
     <h2 id="h-tracker">The tracker</h2>
+    <div id="lid">
+      <div id="lid-top">
+        <span id="lamp" class="dark" aria-hidden="true"></span>
+        <button type="button" id="press" aria-label="Pairing button" title="Pairing button"></button>
+      </div>
+      <p id="lamp-says">Dark, as it is when parked and during an alarm.</p>
+    </div>
     <dl>
       <dt>Power</dt><dd id="t-power">–</dd>
       <dt>Processor</dt><dd id="t-cpu">–</dd>
@@ -159,7 +181,7 @@ footer { margin-top: 14px; max-width: 90ch; color: var(--muted); font-size: 13px
 <footer>
   The emulator is <a href="https://github.com/retrocpugeek/v86/tree/ports/src/cm">v86's Cortex-M core</a> with the board's
   nRF52840, SX1262 radio, L76K GPS, LIS3DH motion sensor and flash chip. Each visit makes a new tracker with new keys,
-  forgotten when you leave. The phone here uses the tracker's cable port; its Bluetooth is off on this page.
+  forgotten when you leave. The phone here uses the tracker's cable port, as there is no Bluetooth phone on this page.
   Routes © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL).
   <a href="LICENSES.txt">Licences of the firmware's libraries</a>.
 </footer>

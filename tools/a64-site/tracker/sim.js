@@ -9,6 +9,7 @@ import * as f from "./formats.js";
 
 const DEVICE_ID = 1;
 const FIX_AFTER = 20; // seconds the GPS receiver takes to a first fix
+const COLOURS = { "1 0 0": "red", "0 1 0": "green", "0 0 1": "blue", "1 1 0": "amber" };
 const MOVING = { shake: 200 }, STILL = { shake: 0 };
 
 export class Simulation
@@ -29,7 +30,8 @@ export class Simulation
 
         const flash = new Uint8Array(f.CONFIG_ADDRESS + 128).fill(0xff);
         flash.set(firmware, f.FIRMWARE_ADDRESS);
-        flash.set(f.encode_config({ device_id: DEVICE_ID, block_key, ack_key, join_eui: "0".repeat(16), dev_eui, app_key }), f.CONFIG_ADDRESS);
+        flash.set(f.encode_config({ device_id: DEVICE_ID, block_key, ack_key, join_eui: "0".repeat(16), dev_eui, app_key,
+            passkey: 100_000 + new DataView(random(4).buffer).getUint32(0) % 900_000 }), f.CONFIG_ADDRESS);
         if(s.#pass(flash, (p, n) => exports.cm_tracker_init(p, n, f.FIRMWARE_ADDRESS)) !== 0) throw new Error("the firmware doesn't load");
 
         s.usage = { ms: 0, awake: 0, gnss: 0, receive: 0, transmit: 0 };
@@ -38,11 +40,14 @@ export class Simulation
         s.stored = new Map(); // blocks by number, as on the server
         s.through = 0;
         s.trip = null;
+        s.cabled = false;
+        s.lit = { ms: 0, colour: null };  // the status light now
+        s.flash = null;                   // and when it was last on before that
         s.ignition = false;
         s.place = "museum";
         const [lon, lat] = routes.find(r => r.name.startsWith("museum-")).coords[0];
         s.car = { lat, lon, kmh: 0, heading: 0 };
-        s.#command(`env utc ${start} fix_after ${FIX_AFTER} cell_mv 3950 vehicle_mv 0 usb 0`);
+        s.#command(`env utc ${start} fix_after ${FIX_AFTER} cell_mv 3950 vehicle_mv 0 usb 0 cable 0 light_log 1`);
         s.#surround({ ...s.car, ...STILL });
         return s;
     }
@@ -94,6 +99,7 @@ export class Simulation
                 all.set(more, this.serial.length);
                 this.serial = all;
             }
+            else if(word === "light") this.#lights(+rest[0], COLOURS[rest.slice(1).join(" ")] || null);
             else if(word === "reset")
             {
                 this.emit("log", { time: this.now, kind: rest[0] === "software" ? "note" : "bad",
@@ -111,6 +117,33 @@ export class Simulation
         const { payload, ...told } = r;
         if(r.kind === "message" && r.port === 1) told.status = f.decode_status(payload);
         this.emit("message", { ...told, time: this.start + end / 1000 });
+    }
+
+    #lights(ms, colour)
+    {
+        if(this.cabled) return; // the cable has two of its pins
+        const { lit } = this;
+        // (two pins don't change at quite the same time)
+        if(lit.colour && ms > lit.ms) this.flash = lit;
+        this.lit = { ms, colour };
+    }
+
+    // What someone looking at it for a while would say: { colour, steady }, or null for dark
+    light()
+    {
+        const { lit, flash } = this, { ms } = this.usage;
+        if(lit.colour) return { colour: lit.colour, steady: ms - lit.ms > 300 };
+        // It misses a few flashes while a message is sent
+        return flash && ms - flash.ms < (flash.colour === "blue" ? 1500 : 12000) ? { colour: flash.colour, steady: false } : null;
+    }
+
+    // The button in the lid
+    press()
+    {
+        this.emit("log", { time: this.now, kind: "car", text: "Someone presses the pairing button" });
+        this.#surround({ button2: 1 });
+        this.advance(0.2);
+        this.#surround({ button2: 0 });
     }
 
     #surround(values)
@@ -250,6 +283,21 @@ export class Simulation
     // on meanwhile. Throws if the phone can't reach the tracker.
     async sync()
     {
+        this.cabled = true;
+        this.lit = { ms: this.usage.ms, colour: null };
+        this.#surround({ cable: 1 });
+        this.advance(0.3);
+        try { return await this.#collect(); }
+        finally
+        {
+            this.#surround({ cable: 0 });
+            this.advance(0.3);
+            this.cabled = false;
+        }
+    }
+
+    async #collect()
+    {
         const u32 = n => Uint8Array.of(n, n >> 8, n >> 16, n >> 24);
         const from = this.now;
         const got = [];
@@ -319,6 +367,7 @@ export class Simulation
             joined: !!this.network.session,
             covered: this.network.covered,
             ignition: this.ignition,
+            light: this.light(),
             car: this.car,
             place: this.place,
             destinations: this.destinations(),

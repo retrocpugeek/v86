@@ -100,13 +100,23 @@ async function main()
     if(MAP) await until("the map", `!!document.querySelector("#map canvas")`);
     else await until("the note", `!document.getElementById("map-note").hidden`);
 
+    const lamp = `document.getElementById("lamp").className`;
+    assert.equal(await ev(lamp), "dark");
+    await click("#press");
+    await until("the light", `${lamp} === "blue" && document.getElementById("lamp-says").innerText.includes("paired")`, 5);
+    await shot("pairing");
+    await until("the end of pairing", `${lamp} === "dark"`);
+    ok("the button: the light flashes blue, then goes dark");
+
     await click('input[name=speed][value="60"]');
     await click("#go");
     await until("driving", `document.getElementById("o-state").textContent === "Driving"`);
+    await until("a green light", `${lamp} === "green"`);
     await sleep(1500);
     await shot("driving");
     await until("arriving", `${log}.includes("Ignition off")`);
     await until("parking", `document.getElementById("o-state").textContent === "Parked"`);
+    await until("a dark light", `${lamp} === "dark"`);
     await click("#sync");
     await until("a journey", `document.querySelectorAll(".journey").length === 1`);
     const journey = await ev(`document.querySelector(".journey").innerText`);

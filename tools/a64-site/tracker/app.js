@@ -10,6 +10,13 @@ const PLACES = {
     werribee: "Werribee",
 };
 const STATES = { parked: "Parked", driving: "Driving", stopped: "Stopped", alarm: "Alarm: moving without ignition" };
+const LIGHTS = {
+    green: "A green flash every 5 seconds: all is well.",
+    amber: "An amber flash every 5 seconds: no GPS position yet, or no network.",
+    red: "A red flash: something in the tracker doesn't answer.",
+    blue: "Flashing blue: for two minutes, a phone can be paired. (This page has no Bluetooth phone to try.)",
+    dark: "Dark, as it is when parked and during an alarm.",
+};
 const LOG_LENGTH = 300;
 
 const format = options => new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", ...options });
@@ -27,7 +34,7 @@ function failed(why)
 {
     $("failed").textContent = "The emulator has stopped: " + why + ". Reload the page to start again.";
     $("failed").hidden = false;
-    for(const e of document.querySelectorAll("#controls button, #controls input, #controls select")) e.disabled = true;
+    for(const e of document.querySelectorAll("#press, #controls button, #controls input, #controls select")) e.disabled = true;
 }
 worker.onerror = e => failed(e.message || "it doesn't load");
 
@@ -107,10 +114,18 @@ const told = {
             $("to").replaceChildren(...s.destinations.map(d => new Option(PLACES[d] || d, d)));
         }
         for(const id of ["to", "go", "tow", "bump", "ignition", "skip"]) $(id).disabled = !!trip || s.skipping;
-        for(const id of ["cut", "sync", "cover"]) $(id).disabled = s.skipping;
+        for(const id of ["cut", "sync", "cover", "press"]) $(id).disabled = s.skipping;
         $("ignition").checked = s.ignition;
         $("progress").hidden = !trip;
         if(trip) $("progress").value = trip.part;
+
+        // Shown at its own pace at any speed of time, or it would flicker
+        const lamp = s.light ? s.light.colour + (s.light.steady ? " steady" : "") : "dark";
+        if($("lamp").className !== lamp)
+        {
+            $("lamp").className = lamp;
+            $("lamp-says").textContent = LIGHTS[s.light?.colour || "dark"];
+        }
 
         $("t-power").textContent = s.ignition ? "The car's socket" : "Its own battery";
         $("t-cpu").textContent = `Awake ${lasting(u.awake / 1000)} of ${lasting(u.ms / 1000)}`;
@@ -165,6 +180,7 @@ $("tow").onclick = () => { map?.follow(); order("tow", $("to").value); };
 $("bump").onclick = () => order("bump");
 $("cut").onclick = () => order("cut");
 $("sync").onclick = () => order("sync");
+$("press").onclick = () => order("press");
 $("skip").onclick = () => order("skip");
 $("ignition").onchange = e => order("ignition", e.target.checked);
 $("cover").onchange = e => order("cover", e.target.checked);

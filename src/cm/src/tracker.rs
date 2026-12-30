@@ -411,6 +411,7 @@ fn set(e: &mut Env, name: &str, v: f64) -> Result<(), String> {
         "celsius" => e.celsius = v,
         "button" => e.button = v != 0.0,
         "button2" => e.button2 = v != 0.0,
+        "cable" => e.cable = v != 0.0,
         _ => return Err(format!("env: no {name}")),
     }
     Ok(())

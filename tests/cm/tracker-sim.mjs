@@ -27,12 +27,13 @@ async function simulation()
         start: 1_790_000_000,
         emit: (type, d) => type === "log" ? log.push(d) : type === "message" ? messages.push(d) : recorded = d,
     });
-    const arrive = () =>
+    const arrive = each =>
     {
         for(let i = 0; s.trip; i++)
         {
             assert(i < 1200, "still under way after 20 minutes");
             s.advance(1);
+            each?.();
         }
     };
     const travel = (to, towed) =>
@@ -71,9 +72,19 @@ const parts = {
         assert.equal(messages[0].kind, "join");
         assert.equal(messages[1].status.state, "parked");
         ok("starts, joins and reports");
+        assert.equal(s.light(), null);
+        s.press();
+        s.advance(1);
+        assert.deepEqual(s.light(), { colour: "blue", steady: false });
+        s.advance(125);
+        assert.equal(s.light(), null);
+        ok("the button: the light flashes blue for two minutes");
 
-        const wall = performance.now();
-        const took = travel("zoo", false);
+        const wall = performance.now(), from = s.now, lights = new Set();
+        s.go("zoo", false);
+        arrive(() => lights.add(s.light()?.colour));
+        const took = s.now - from;
+        assert(lights.has("amber") && lights.has("green") && !lights.has("red") && !lights.has("blue"), [...lights].join());
         ok(`drive: ${took.toFixed()} s in ${((performance.now() - wall) / 1000).toFixed(1)} s (${(took * 1000 / (performance.now() - wall)).toFixed()} times real time)`);
         assert.equal(s.place, "zoo");
         s.advance(300);
@@ -104,6 +115,8 @@ const parts = {
         s.go("museum", false);
         s.advance(200);
         await s.sync();
+        s.advance(12);
+        assert.equal(s.light()?.colour, "green");
         arrive();
         s.advance(300);
         await s.sync();
@@ -141,6 +154,7 @@ const parts = {
         assert.equal(alarm.status.ignition, false);
         s.advance(900);
         await s.sync();
+        assert.equal(s.light(), null);
         ok(`towed: alarm after ${(alarm.time - from).toFixed()} s`);
     },
 };

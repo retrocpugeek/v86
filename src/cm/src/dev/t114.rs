@@ -66,6 +66,8 @@ pub struct Env {
     pub button: bool,
     /// The one outside the case is
     pub button2: bool,
+    /// A cable is in the sync port, and holds its input high
+    pub cable: bool,
 }
 
 impl Default for Env {
@@ -86,6 +88,7 @@ impl Default for Env {
             cell_mv: 3900.0,
             button: false,
             button2: false,
+            cable: true,
             usb: false,
             celsius: 25.0,
         }
@@ -680,6 +683,7 @@ impl Pins for T114 {
             pin::DIO1 => self.radio.irq & self.radio.dio1_mask != 0,
             pin::BUTTON => !self.env.button,
             pin::BUTTON2 => !self.env.button2,
+            pin::SYNC_RX => self.env.cable,
             pin::ACCEL_INT => self.accel.line(&self.env, now),
             _ => true,
         }
