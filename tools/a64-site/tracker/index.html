@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vehicle tracker emulator</title>
+<meta name="description" content="A LoRaWAN vehicle tracker's real firmware on an emulated Heltec T114, in a pretend car.">
+<style>
+:root { color-scheme: dark; --bg: #111; --panel: #1a1a1a; --line: #333; --fg: #ddd; --muted: #999; --accent: #6cf;
+    --recorded: #338ced; --sent: #e76624; --good: #4c5; --bad: #f66; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, sans-serif; }
+a { color: var(--accent); }
+header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; }
+h1 { font-size: 20px; margin: 0; }
+header .home { margin-left: auto; font-size: 14px; }
+.intro { max-width: 75ch; margin: 8px 0 14px; color: var(--muted); }
+h2 { font-size: 15px; margin: 0 0 10px; }
+main { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+#map-area { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+#map-area { order: -1; }
+#map { height: 36vh; min-height: 240px; }
+#map-note { padding: 14px; margin: 0; color: var(--muted); }
+#legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 8px 14px; list-style: none; font-size: 13px; color: var(--muted); }
+#legend span { display: inline-block; margin-right: 6px; vertical-align: middle; }
+.k-car { width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.k-sent { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid var(--sent); }
+.k-recorded { width: 20px; height: 4px; border-radius: 2px; background: var(--recorded); }
+@media (min-width: 900px) {
+    main { grid-template-columns: 370px minmax(0, 1fr); grid-template-areas: "controls map" "tracker map" "journeys log"; grid-template-rows: auto 1fr auto; }
+    #controls { grid-area: controls; } #tracker { grid-area: tracker; } #map-area { grid-area: map; }
+    #journeys { grid-area: journeys; } #log-area { grid-area: log; }
+    #map { flex: 1; height: auto; min-height: 420px; }
+}
+button, select { font: inherit; color: var(--fg); background: #2a2a2a; border: 1px solid #4a4a4a; border-radius: 8px; padding: 8px 12px; min-height: 42px; }
+button:hover:enabled { background: #353535; }
+button:disabled, select:disabled { opacity: 0.45; }
+button.main { background: #1d4f86; border-color: #2f6fb3; }
+button.main:hover:enabled { background: #235d9d; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.row > label { flex: 1 1 100%; display: flex; gap: 8px; align-items: center; }
+.row > label > select { flex: 1; min-width: 0; }
+.row > button { flex: 1 1 auto; }
+#skip { width: 100%; }
+.switch { display: flex; gap: 8px; align-items: center; min-height: 36px; }
+.switch input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+fieldset { border: 0; margin: 0 0 10px; padding: 0; }
+legend { padding: 0; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
+.speeds { display: flex; gap: 6px; }
+.speeds label { flex: 1; position: relative; text-align: center; }
+.speeds input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.speeds span { display: block; padding: 8px 4px; border: 1px solid #4a4a4a; border-radius: 8px; background: #2a2a2a; }
+.speeds input:checked + span { background: #1d4f86; border-color: #2f6fb3; }
+.speeds input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+#clock { font-variant-numeric: tabular-nums; margin: 0 0 10px; }
+#clock small { color: var(--muted); }
+#progress { width: 100%; height: 6px; display: block; accent-color: var(--accent); margin-bottom: 10px; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0 0 12px; }
+dt { color: var(--muted); }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
+#log { max-height: 420px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+#log li { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 0 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+#log li:first-child { border-top: 0; }
+#log time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; padding-top: 1px; }
+#log small { display: block; white-space: pre-line; color: var(--muted); }
+#log .message strong { color: #f59a68; } #log .bad strong { color: var(--bad); } #log .phone strong { color: #7db8f5; }
+.journey { display: block; width: 100%; text-align: left; margin-bottom: 8px; }
+.journey[aria-pressed="true"] { border-color: var(--recorded); background: #1c2c3e; }
+.journey small { display: block; color: var(--muted); }
+.quiet { color: var(--muted); margin: 0 0 10px; }
+details { margin-top: 6px; } summary { cursor: pointer; }
+details ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+#failed { border: 1px solid var(--bad); border-radius: 8px; padding: 10px 14px; margin: 0 0 14px; }
+footer { margin-top: 14px; max-width: 90ch; color: var(--muted); font-size: 13px; }
+</style>
+
+<header>
+  <h1>Vehicle tracker</h1>
+  <a class="home" href="https://v86-ports.turret13.workers.dev">All the v86 ports</a>
+</header>
+<p class="intro">A tracker for a car: it reports its position over LoRaWAN, keeps each journey for the owner's phone to collect,
+  and raises an alarm if the car moves with the ignition off. This is its real firmware, on an emulated Heltec T114 board.
+  The car, the radio network and the phone are pretend, inside this page; only the map comes from elsewhere.</p>
+<p id="failed" role="alert" hidden></p>
+
+<main>
+  <section id="controls" aria-labelledby="h-controls">
+    <h2 id="h-controls">The car</h2>
+    <p id="clock">Starting …</p>
+    <div class="row">
+      <label>Go to <select id="to"></select></label>
+      <button type="button" id="go" class="main">Drive there</button>
+      <button type="button" id="tow">Tow it there</button>
+    </div>
+    <progress id="progress" max="1" value="0" aria-label="How far it has gone" hidden></progress>
+    <div class="row">
+      <button type="button" id="bump">Bump the car</button>
+      <button type="button" id="cut">Cut the power</button>
+      <button type="button" id="sync">Sync the phone</button>
+    </div>
+    <div class="row">
+      <label class="switch"><input type="checkbox" id="ignition"> Ignition on</label>
+      <label class="switch"><input type="checkbox" id="cover" checked> LoRaWAN coverage</label>
+    </div>
+    <fieldset>
+      <legend>Speed of time</legend>
+      <div class="speeds">
+        <label><input type="radio" name="speed" value="1"><span>1×</span></label>
+        <label><input type="radio" name="speed" value="10" checked><span>10×</span></label>
+        <label><input type="radio" name="speed" value="60"><span>60×</span></label>
+        <label><input type="radio" name="speed" value="0"><span>Pause</span></label>
+      </div>
+    </fieldset>
+    <button type="button" id="skip">Skip to the next message</button>
+  </section>
+
+  <section id="map-area" aria-label="Map">
+    <div id="map"></div>
+    <p id="map-note" hidden></p>
+    <ul id="legend">
+      <li><span class="k-car"></span>The car</li>
+      <li><span class="k-sent"></span>Sent by LoRaWAN</li>
+      <li><span class="k-recorded"></span>Recorded, from the phone</li>
+    </ul>
+  </section>
+
+  <section id="tracker" aria-labelledby="h-tracker">
+    <h2 id="h-tracker">The tracker</h2>
+    <dl>
+      <dt>Power</dt><dd id="t-power">–</dd>
+      <dt>Processor</dt><dd id="t-cpu">–</dd>
+      <dt>GPS</dt><dd id="t-gps">–</dd>
+      <dt>Radio</dt><dd id="t-radio">–</dd>
+    </dl>
+    <h3>What the owner knows</h3>
+    <dl>
+      <dt>State</dt><dd id="o-state">Nothing yet</dd>
+      <dt>Position</dt><dd id="o-position">–</dd>
+      <dt>Heard</dt><dd id="o-heard">–</dd>
+    </dl>
+  </section>
+
+  <section id="journeys" aria-labelledby="h-journeys">
+    <h2 id="h-journeys">Journeys on the phone</h2>
+    <p id="no-journeys" class="quiet">None yet. Drive somewhere, then sync the phone.</p>
+    <div id="journey-list"></div>
+    <details id="events" hidden><summary>The tracker's own diary</summary><ul id="event-list"></ul></details>
+  </section>
+
+  <section id="log-area" aria-labelledby="h-log">
+    <h2 id="h-log">What happens</h2>
+    <ol id="log" tabindex="0" aria-labelledby="h-log"></ol>
+  </section>
+</main>
+
+<footer>
+  The emulator is <a href="https://github.com/retrocpugeek/v86/tree/ports/src/cm">v86's Cortex-M core</a> with the board's
+  nRF52840, SX1262 radio, L76K GPS, LIS3DH motion sensor and flash chip. Each visit makes a new tracker with new keys,
+  forgotten when you leave. The phone uses the tracker's cable port: Bluetooth isn't written yet.
+  Routes © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL).
+  <a href="LICENSES.txt">Licences of the firmware's libraries</a>.
+</footer>
+<script type="module" src="app.js"></script>
+</html>

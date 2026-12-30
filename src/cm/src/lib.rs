@@ -10,5 +10,6 @@ pub mod fpu;
 pub mod gdb;
 pub mod scs;
 pub mod thumb;
+pub mod tracker;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;

@@ -21,6 +21,8 @@ cp tools/a64-site/sw.js tools/a64-site/guest-web.js tools/a64-site/_headers buil
 V=$(cat build/libv86.js build/v86-a64.wasm build/v86-cm.wasm tools/a64-site/guest-web.js | sha256sum | cut -c1-12)
 sed -e "s|src=\"libv86.js\"|src=\"libv86.js?v=$V\"|" -e "s|src=\"guest-web.js\"|src=\"guest-web.js?v=$V\"|" -e "s|wasm_path: \"v86-a64.wasm\"|wasm_path: \"v86-a64.wasm?v=$V\"|" -e "s|wasm_path: \"v86-cm.wasm\"|wasm_path: \"v86-cm.wasm?v=$V\"|" \
   tools/a64-site/index.html > "$OUT/index.html"
+# The vehicle tracker, a page of its own
+tools/a64-site/tracker/build.sh "$OUT"
 [ -f "$OUT/images/manifest.json" ] || echo '{ "builds": [] }' > "$OUT/images/manifest.json"
 # Each image in a directory named after its contents (see the script)
 python3 tools/version-images.py "$OUT"

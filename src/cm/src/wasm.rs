@@ -1,12 +1,16 @@
 //! The browser build's interface (v86-cm.wasm), used by src/cm_cpu.js: one
 //! machine (a PebbleOS emulator board, or the card10 badge), run in slices,
 //! its time kept to real time by the host, its display, buttons and UARTs.
+//! Apart from it, the vehicle tracker's board, driven by lines of text
+//! (tracker.rs), used by tools/a64-site/tracker/.
 
 use std::ptr::addr_of_mut;
 
 use crate::cpu::{Cpu, Stop};
 use crate::dev::max32665::{self, Card10};
+use crate::dev::nrf52840;
 use crate::dev::pebble::{self, Board, Gpio, Touch, Uart, GPIO_BASE, TOUCH_BASE, UART_BASE};
+use crate::tracker::Tracker;
 
 /// The machine: a Pebble board (one core), or the card10 (two)
 enum Machine {
@@ -455,4 +459,49 @@ pub extern "C" fn cm_display_render() -> u32 {
         o.copy_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8, 255]);
     }
     px.as_ptr() as u32
+}
+
+static mut TRACKER: Option<Tracker> = None;
+
+#[allow(static_mut_refs)]
+fn tracker() -> &'static mut Tracker { unsafe { (*addr_of_mut!(TRACKER)).as_mut().expect("cm: no tracker") } }
+
+/// Build the vehicle tracker's board with this in its processor's flash (up
+/// to 1 MiB, from address 0), starting at `vectors`. Returns 0, or -1 if
+/// that isn't possible.
+#[no_mangle]
+pub extern "C" fn cm_tracker_init(flash: u32, len: u32, vectors: u32) -> i32 {
+    let mut f = slice(flash, len).to_vec();
+    if f.len() > nrf52840::FLASH_SIZE as usize || vectors as usize + 8 > f.len() {
+        return -1;
+    }
+    f.resize(nrf52840::FLASH_SIZE as usize, 0xff);
+    unsafe { *addr_of_mut!(TRACKER) = Some(Tracker::new(f, vectors)) };
+    0
+}
+
+/// A line for the tracker. Returns 0, or -1 if it makes no sense (the reason
+/// is then at cm_out_ptr, ending in a zero).
+#[no_mangle]
+pub extern "C" fn cm_tracker_line(line: u32, len: u32) -> i32 {
+    let l = String::from_utf8_lossy(slice(line, len));
+    match tracker().line(&l) {
+        Ok(()) => 0,
+        Err(e) => {
+            let mut e = e.into_bytes();
+            e.push(0);
+            unsafe { *addr_of_mut!(OUT) = e };
+            -1
+        }
+    }
+}
+
+/// Its next line in answer: the length, and the text at cm_out_ptr; 0 when
+/// it's the host's turn.
+#[no_mangle]
+pub extern "C" fn cm_tracker_next() -> u32 {
+    let l = tracker().next().unwrap_or_default().into_bytes();
+    let n = l.len() as u32;
+    unsafe { *addr_of_mut!(OUT) = l };
+    n
 }

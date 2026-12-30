@@ -12,6 +12,7 @@ images/
 *.wasm
 *.o
 *.bin
+!tools/a64-site/tracker/firmware.bin
 *.img
 *.fixture
 *.fuse_hidden*

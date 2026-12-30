@@ -300,8 +300,15 @@ code { color: var(--fg); }
     {
         select.add(new Option(b.label, b.id, false, b === build));
     }
+    // (a page of its own: tracker/)
+    select.add(new Option("Vehicle tracker (Heltec T114, LoRaWAN)", "tracker/"));
     select.onchange = () =>
     {
+        if(select.value === "tracker/")
+        {
+            location.href = select.value;
+            return;
+        }
         params.set("build", select.value);
         location.search = params.toString();
     };
