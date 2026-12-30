@@ -34,6 +34,8 @@ mod pin {
     pub const IGNITION: usize = 30;
     pub const VEHICLE: usize = 31;
     pub const BUTTON: usize = p1(10);
+    pub const BUTTON2: usize = 8; // outside the case
+    pub const LIGHT: [usize; 3] = [9, 10, p1(0)]; // red, green, blue
     pub const GNSS_RUN: usize = p1(2);
     pub const GNSS_TX: usize = p1(5); // the receiver's output
 }
@@ -62,6 +64,8 @@ pub struct Env {
     pub celsius: f64,
     /// The user button is held down
     pub button: bool,
+    /// The one outside the case is
+    pub button2: bool,
 }
 
 impl Default for Env {
@@ -81,6 +85,7 @@ impl Default for Env {
             ignition_mv: 0.0,
             cell_mv: 3900.0,
             button: false,
+            button2: false,
             usb: false,
             celsius: 25.0,
         }
@@ -563,6 +568,8 @@ pub struct T114 {
     radio: Radio,
     accel: Accel,
     levels: [Option<bool>; 48],
+    /// "MS R G B" for each change of the status light, if wanted
+    pub light_log: Option<Vec<String>>,
     /// An input may have changed
     pub changed: bool,
     gnss_since: Option<u64>,
@@ -584,6 +591,7 @@ impl T114 {
             radio: Radio::new(),
             accel: Accel::new(),
             levels: [None; 48],
+            light_log: None,
             changed: false,
             gnss_since: None,
             gnss_next: NEVER,
@@ -671,6 +679,7 @@ impl Pins for T114 {
             pin::BUSY => now < self.radio.busy_until || self.levels[pin::RADIO_RESET] == Some(false),
             pin::DIO1 => self.radio.irq & self.radio.dio1_mask != 0,
             pin::BUTTON => !self.env.button,
+            pin::BUTTON2 => !self.env.button2,
             pin::ACCEL_INT => self.accel.line(&self.env, now),
             _ => true,
         }
@@ -678,6 +687,13 @@ impl Pins for T114 {
 
     fn outputs(&mut self, levels: &[Option<bool>; 48], now: u64) {
         let old = std::mem::replace(&mut self.levels, *levels);
+        if let Some(log) = &mut self.light_log {
+            let lit = |l: &[Option<bool>; 48]| pin::LIGHT.map(|p| (l[p] == Some(true)) as u8);
+            let [r, g, b] = lit(levels);
+            if lit(&old) != [r, g, b] {
+                log.push(format!("{} {r} {g} {b}", now / MS));
+            }
+        }
         if old[pin::RADIO_RESET] != Some(false) && levels[pin::RADIO_RESET] == Some(false) {
             self.radio.enter(Mode::Standby, now, &mut self.used);
             self.radio = Radio::new();

@@ -11,7 +11,8 @@
 //! `line` takes a line; `next` then gives the lines in answer, until there
 //! are none. While running these are "serial HEX" for what the sync port
 //! says, "hci HEX" for what the phone's controller says, "air ..." for each
-//! Bluetooth packet if `env air_log 1` (dev/nrf_radio.rs, Air), "reset
+//! Bluetooth packet if `env air_log 1` (dev/nrf_radio.rs, Air), "light MS R G
+//! B" for each change of the status light if `env light_log 1`, "reset
 //! CAUSE", and "tx MS HZ SF KHZ HEX" for each frame sent (MS:
 //! when it ends). After "tx" it waits for a line per answer, "rx DELAY_MS HZ
 //! SF KHZ HEX" from the frame's end, and "none" after the last. "stopped WHY"
@@ -206,6 +207,7 @@ impl Tracker {
                     match *name {
                         "phone_rssi" => air.rssi = v,
                         "air_loss" => air.loss = v,
+                        "light_log" => b.light_log = (v != 0.0).then(Vec::new),
                         "air_log" => air.log = (v != 0.0).then(Vec::new),
                         _ => set(&mut b.env, name, v)?,
                     }
@@ -255,6 +257,7 @@ impl Tracker {
         };
         let mut b = T114::new(data, env);
         b.used = used;
+        b.light_log = self.board.borrow().light_log.is_some().then(Vec::new);
         self.board = Rc::new(RefCell::new(b));
         self.restart(0);
     }
@@ -328,6 +331,9 @@ impl Tracker {
         };
         if !said.is_empty() {
             self.out.push_back(format!("serial {}", hex(&said)));
+        }
+        if let Some(l) = &mut self.board.borrow_mut().light_log {
+            self.out.extend(l.drain(..).map(|l| format!("light {l}")));
         }
         if let Some(p) = &mut self.phone {
             let said = std::mem::take(&mut p.desk.borrow_mut().said);
@@ -404,6 +410,7 @@ fn set(e: &mut Env, name: &str, v: f64) -> Result<(), String> {
         "usb" => e.usb = v != 0.0,
         "celsius" => e.celsius = v,
         "button" => e.button = v != 0.0,
+        "button2" => e.button2 = v != 0.0,
         _ => return Err(format!("env: no {name}")),
     }
     Ok(())
